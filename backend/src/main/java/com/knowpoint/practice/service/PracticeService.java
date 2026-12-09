@@ -18,8 +18,10 @@ import com.knowpoint.question.service.QuestionService;
 import com.knowpoint.question.vo.QuestionVO;
 import com.knowpoint.recommendation.service.RecommendService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -41,6 +44,8 @@ public class PracticeService {
     private final MasteryService masteryService;
     private final RecommendService recommendService;
     private final PracticeSessionStore sessionStore;
+    private final TransactionTemplate transactionTemplate;
+    private final Map<String, Object> sessionLocks = new ConcurrentHashMap<>();
 
     public record SessionVO(String sessionId, String mode, int total, QuestionVO first) {
     }
@@ -60,7 +65,7 @@ public class PracticeService {
         List<Long> ids = switch (m) {
             case "SEQUENTIAL" -> bankQuestions(bankId);
             case "RANDOM" -> {
-                List<Long> all = bankQuestions(bankId);
+                List<Long> all = new ArrayList<>(bankQuestions(bankId));
                 Collections.shuffle(all);
                 yield all;
             }
@@ -167,13 +172,49 @@ public class PracticeService {
         return correct;
     }
 
-    @Transactional
     public AnswerResultVO submit(AnswerReq req, Long userId) {
-        boolean correct = record(userId, req.questionId(), req.selectedAnswer(), req.sessionId(),
-                req.mode(), req.durationSeconds(), true);
-        Question q = questionMapper.selectById(req.questionId());
-        String selected = req.selectedAnswer() == null ? "" : req.selectedAnswer().trim().toUpperCase();
+        Object lock = sessionLocks.computeIfAbsent(String.valueOf(req.sessionId()), key -> new Object());
+        synchronized (lock) {
+            try {
+                return transactionTemplate.execute(status -> doSubmit(req, userId));
+            } catch (DuplicateKeyException error) {
+                return transactionTemplate.execute(status -> {
+                    AnswerRecord first = firstAnswer(req.sessionId(), req.questionId(), userId);
+                    if (first == null) {
+                        throw error;
+                    }
+                    return answerResult(first, userId);
+                });
+            }
+        }
+    }
+
+    private AnswerResultVO doSubmit(AnswerReq req, Long userId) {
+        AnswerRecord answer = firstAnswer(req.sessionId(), req.questionId(), userId);
+        if (answer == null) {
+            record(userId, req.questionId(), req.selectedAnswer(), req.sessionId(),
+                    req.mode(), req.durationSeconds(), true);
+            answer = firstAnswer(req.sessionId(), req.questionId(), userId);
+        }
+        return answerResult(answer, userId);
+    }
+
+    private AnswerRecord firstAnswer(String sessionId, Long questionId, Long userId) {
+        return answerMapper.selectOne(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, sessionId)
+                .eq(AnswerRecord::getQuestionId, questionId)
+                .eq(AnswerRecord::getUserId, userId)
+                .orderByAsc(AnswerRecord::getId)
+                .last("limit 1"));
+    }
+
+    private AnswerResultVO answerResult(AnswerRecord answer, Long userId) {
+        Question q = questionMapper.selectById(answer.getQuestionId());
+        if (q == null) {
+            throw BizException.notFound("题目");
+        }
         QuestionVO vo = questionService.detail(q.getId(), true, userId);
+        vo.setStandardAnswer(answer.getStandardAnswer());
         Double score = null;
         String status = null;
         List<QuestionKnowledge> links = qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
@@ -186,7 +227,8 @@ public class PracticeService {
                 status = uk.getMasteryStatus();
             }
         }
-        return new AnswerResultVO(correct, q.getStandardAnswer(), selected, vo, score, status);
+        return new AnswerResultVO(answer.getIsCorrect() != null && answer.getIsCorrect() == 1,
+                answer.getStandardAnswer(), answer.getSelectedAnswer(), vo, score, status);
     }
 
     private void updateWrongBook(Long userId, Long questionId, boolean correct) {
