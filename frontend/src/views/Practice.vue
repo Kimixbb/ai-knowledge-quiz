@@ -109,7 +109,8 @@
       </div>
     </template>
 
-    <chat-drawer v-model="chatVisible" :question-id="question?.id" :question-title="question?.content" />
+    <chat-drawer v-model="chatVisible" :question-id="question?.id" :question-title="question?.content"
+                 :practice-session-id="sessionId" />
 
     <el-dialog v-model="summaryVisible" title="练习结果" width="460px">
       <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr)">

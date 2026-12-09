@@ -17,9 +17,7 @@ import com.knowpoint.knowledge.entity.QuestionKnowledge;
 import com.knowpoint.knowledge.mapper.KnowledgePointMapper;
 import com.knowpoint.knowledge.mapper.QuestionAnalysisMapper;
 import com.knowpoint.knowledge.mapper.QuestionKnowledgeMapper;
-import com.knowpoint.practice.entity.AnswerRecord;
 import com.knowpoint.practice.entity.FavoriteQuestion;
-import com.knowpoint.practice.mapper.AnswerRecordMapper;
 import com.knowpoint.practice.mapper.FavoriteQuestionMapper;
 import com.knowpoint.question.dto.QuestionCreateReq;
 import com.knowpoint.question.entity.Question;
@@ -49,7 +47,6 @@ public class QuestionService {
     private final KnowledgePointMapper kpMapper;
     private final QuestionAnalysisMapper analysisMapper;
     private final FavoriteQuestionMapper favoriteMapper;
-    private final AnswerRecordMapper answerMapper;
     private final QuestionBankMapper bankMapper;
     private final BankService bankService;
     private final AiService aiService;
@@ -66,9 +63,10 @@ public class QuestionService {
 
     public QuestionVO detail(Long id, boolean withAnswer, Long userId) {
         Question q = requireQuestion(id);
-        if (userId != null) {
-            bankService.requireReadable(q.getBankId(), userId);
+        if (userId == null) {
+            throw new BizException(401, "未登录");
         }
+        bankService.requireReadable(q.getBankId(), userId);
         return toVO(q, withAnswer, userId);
     }
 
@@ -78,15 +76,12 @@ public class QuestionService {
         return toVO(q, true, userId);
     }
 
-    public boolean canViewAnswer(Long id, Long userId) {
-        Question q = requireQuestion(id);
-        bankService.requireReadable(q.getBankId(), userId);
-        return canViewAnswer(q, userId);
-    }
-
     public void requireAnalysisAccess(Long id, Long userId) {
         Question q = requireQuestion(id);
         bankService.requireReadable(q.getBankId(), userId);
+        if (!canManage(q, userId)) {
+            throw BizException.forbidden("只有题库创建者或管理员可以重新生成解析");
+        }
     }
 
     private Question requireQuestion(Long id) {
@@ -95,16 +90,6 @@ public class QuestionService {
             throw BizException.notFound("题目");
         }
         return q;
-    }
-
-    private boolean canViewAnswer(Question q, Long userId) {
-        if (canManage(q, userId)) {
-            return true;
-        }
-        Long answered = answerMapper.selectCount(new LambdaQueryWrapper<AnswerRecord>()
-                .eq(AnswerRecord::getUserId, userId)
-                .eq(AnswerRecord::getQuestionId, q.getId()));
-        return answered != null && answered > 0;
     }
 
     private boolean canManage(Question q, Long userId) {

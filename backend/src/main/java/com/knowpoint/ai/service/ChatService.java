@@ -9,6 +9,7 @@ import com.knowpoint.ai.mapper.AiChatSessionMapper;
 import com.knowpoint.common.exception.BizException;
 import com.knowpoint.practice.entity.AnswerRecord;
 import com.knowpoint.practice.mapper.AnswerRecordMapper;
+import com.knowpoint.practice.service.PracticeSessionStore;
 import com.knowpoint.question.service.QuestionService;
 import com.knowpoint.question.vo.QuestionVO;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ public class ChatService {
     private final AiChatMessageMapper messageMapper;
     private final QuestionService questionService;
     private final AnswerRecordMapper answerMapper;
+    private final PracticeSessionStore practiceSessionStore;
     private final AiService aiService;
 
     @Transactional
@@ -48,7 +50,8 @@ public class ChatService {
     }
 
     @Transactional
-    public Map<String, Object> send(Long userId, Long sessionId, Long questionId, String userMessage) {
+    public Map<String, Object> send(Long userId, Long sessionId, Long questionId, String userMessage,
+                                    String practiceSessionId) {
         if (userMessage == null || userMessage.isBlank()) {
             throw new BizException("消息不能为空");
         }
@@ -74,7 +77,7 @@ public class ChatService {
             turns.add(new AiService.Turn(h.getRole(), h.getContent()));
         }
 
-        AiService.QuestionContext context = buildContext(qid, userId);
+        AiService.QuestionContext context = buildContext(qid, userId, practiceSessionId);
 
         AiChatMessage userMsg = new AiChatMessage();
         userMsg.setSessionId(sessionId);
@@ -104,22 +107,37 @@ public class ChatService {
         return m;
     }
 
-    private AiService.QuestionContext buildContext(Long questionId, Long userId) {
+    private AiService.QuestionContext buildContext(Long questionId, Long userId, String practiceSessionId) {
         if (questionId == null) {
             return new AiService.QuestionContext("（用户未指定题目，可做通用学科答疑）",
                     List.of(), "", null, List.of(), null);
         }
-        boolean revealAnswer = questionService.canViewAnswer(questionId, userId);
+        boolean practiceContext = practiceSessionId != null && !practiceSessionId.isBlank();
+        boolean revealAnswer = true;
+        if (practiceContext) {
+            PracticeSessionStore.SessionState practiceSession = practiceSessionStore.get(practiceSessionId);
+            if (practiceSession == null || !userId.equals(practiceSession.getUserId())
+                    || !practiceSession.getQuestionIds().contains(questionId)) {
+                throw BizException.forbidden("题目不属于当前练习会话");
+            }
+            Long answered = answerMapper.selectCount(new LambdaQueryWrapper<AnswerRecord>()
+                    .eq(AnswerRecord::getSessionId, practiceSessionId)
+                    .eq(AnswerRecord::getUserId, userId)
+                    .eq(AnswerRecord::getQuestionId, questionId));
+            revealAnswer = answered != null && answered > 0;
+        }
         QuestionVO vo = questionService.detail(questionId, revealAnswer, userId);
         List<AiService.Option> options = vo.getOptions().stream()
                 .map(o -> new AiService.Option(o.key(), o.content())).toList();
         List<String> kps = vo.getKnowledgePoints() == null ? List.of()
                 : vo.getKnowledgePoints().stream().map(QuestionVO.KpVO::name).toList();
-        AnswerRecord last = answerMapper.selectOne(new LambdaQueryWrapper<AnswerRecord>()
+        LambdaQueryWrapper<AnswerRecord> lastAnswerQuery = new LambdaQueryWrapper<AnswerRecord>()
                 .eq(AnswerRecord::getUserId, userId)
                 .eq(AnswerRecord::getQuestionId, questionId)
+                .eq(practiceContext, AnswerRecord::getSessionId, practiceSessionId)
                 .orderByDesc(AnswerRecord::getId)
-                .last("limit 1"));
+                .last("limit 1");
+        AnswerRecord last = answerMapper.selectOne(lastAnswerQuery);
         String explanation = vo.getAnalysis() == null ? null : vo.getAnalysis().correctExplanation();
         String contextAnswer = revealAnswer ? vo.getStandardAnswer() : "用户尚未提交本题，不得提供或暗示标准答案";
         return new AiService.QuestionContext(vo.getContent(), options, contextAnswer,

@@ -128,7 +128,7 @@ POST /practice/answers
 |---|---|---|
 | POST | `/ai/questions/{id}/explain` | 生成/重新生成解析 |
 | POST | `/ai/questions/{id}/similar` | 生成同知识点变式题（返回 JSON 字符串，需人工校验） |
-| POST | `/ai/chat` | 追问，body `{sessionId?, questionId?, message}` |
+| POST | `/ai/chat` | 追问，body `{sessionId?, questionId?, message, practiceSessionId?}`；练习中传当前练习会话 |
 | GET | `/ai/chat/sessions` | 我的会话列表 |
 | GET | `/ai/chat/sessions/{id}/messages` | 会话消息 |
 

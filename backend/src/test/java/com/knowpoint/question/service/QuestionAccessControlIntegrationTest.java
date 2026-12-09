@@ -2,6 +2,7 @@ package com.knowpoint.question.service;
 
 import com.knowpoint.bank.entity.QuestionBank;
 import com.knowpoint.bank.mapper.QuestionBankMapper;
+import com.knowpoint.common.exception.BizException;
 import com.knowpoint.common.security.JwtUtil;
 import com.knowpoint.practice.service.PracticeService;
 import com.knowpoint.question.dto.QuestionCreateReq;
@@ -15,8 +16,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -53,6 +56,10 @@ class QuestionAccessControlIntegrationTest {
                 .andExpect(jsonPath("$.data.standardAnswer").isNotEmpty())
                 .andExpect(jsonPath("$.data.analysis").isNotEmpty());
         mockMvc.perform(post("/api/v1/questions/1/analyze").header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(post("/api/v1/questions/1/analyze")
+                        .header("Authorization", bearer(token(1L, "admin", "ADMIN"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.standardAnswer").isNotEmpty());
@@ -105,6 +112,14 @@ class QuestionAccessControlIntegrationTest {
                         .header("Authorization", bearer(token(1L, "admin", "ADMIN"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.standardAnswer").value("A"));
+    }
+
+    @Test
+    void rejectsDetailRequestWithoutUserId() {
+        BizException error = assertThrows(BizException.class,
+                () -> questionService.detail(1L, false, null));
+
+        assertEquals(401, error.getCode());
     }
 
     private String token(Long userId, String username, String role) {

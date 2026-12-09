@@ -28,7 +28,7 @@ public class AiController {
     private final QuestionService questionService;
     private final AiService aiService;
 
-    public record ChatReq(Long sessionId, Long questionId, @NotBlank String message) {
+    public record ChatReq(Long sessionId, Long questionId, @NotBlank String message, String practiceSessionId) {
     }
 
     @PostMapping("/questions/{id}/explain")
@@ -50,7 +50,7 @@ public class AiController {
     @PostMapping("/chat")
     public Result<Map<String, Object>> chat(@Valid @RequestBody ChatReq req) {
         return Result.ok(chatService.send(UserContext.requireId(), req.sessionId(),
-                req.questionId(), req.message()));
+                req.questionId(), req.message(), req.practiceSessionId()));
     }
 
     @GetMapping("/chat/sessions")

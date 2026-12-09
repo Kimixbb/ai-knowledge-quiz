@@ -36,7 +36,8 @@ import api from '../api'
 const props = defineProps({
   modelValue: Boolean,
   questionId: [Number, String],
-  questionTitle: String
+  questionTitle: String,
+  practiceSessionId: [String, Number]
 })
 defineEmits(['update:modelValue'])
 
@@ -75,6 +76,7 @@ async function send(preset) {
     const res = await api.post('/ai/chat', {
       sessionId: sessionId.value,
       questionId: props.questionId || null,
+      practiceSessionId: props.practiceSessionId || null,
       message: msg
     })
     sessionId.value = res.sessionId
