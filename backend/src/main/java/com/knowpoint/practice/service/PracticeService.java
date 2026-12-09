@@ -129,14 +129,22 @@ public class PracticeService {
     }
 
     public QuestionVO next(String sessionId, int index, Long userId) {
-        PracticeSessionStore.SessionState state = sessionStore.get(sessionId);
-        if (state == null || !state.getUserId().equals(userId)) {
-            throw new BizException(404, "练习会话已过期，请重新开始");
-        }
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
         if (index < 0 || index >= state.getQuestionIds().size()) {
             return null;
         }
         return questionService.detail(state.getQuestionIds().get(index), false, userId);
+    }
+
+    private PracticeSessionStore.SessionState requireSession(String sessionId, Long userId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new BizException("练习会话不能为空");
+        }
+        PracticeSessionStore.SessionState state = sessionStore.get(sessionId);
+        if (state == null || !state.getUserId().equals(userId)) {
+            throw new BizException(404, "练习会话已过期，请重新开始");
+        }
+        return state;
     }
 
     /**
@@ -173,13 +181,19 @@ public class PracticeService {
     }
 
     public AnswerResultVO submit(AnswerReq req, Long userId) {
+        PracticeSessionStore.SessionState state = requireSession(req.sessionId(), userId);
+        if (!state.getQuestionIds().contains(req.questionId())) {
+            throw new BizException("题目不属于当前练习会话");
+        }
+        AnswerReq answerReq = new AnswerReq(req.sessionId(), req.questionId(), req.selectedAnswer(),
+                req.durationSeconds(), state.getMode());
         Object lock = sessionLocks.computeIfAbsent(String.valueOf(req.sessionId()), key -> new Object());
         synchronized (lock) {
             try {
-                return transactionTemplate.execute(status -> doSubmit(req, userId));
+                return transactionTemplate.execute(status -> doSubmit(answerReq, userId));
             } catch (DuplicateKeyException error) {
                 return transactionTemplate.execute(status -> {
-                    AnswerRecord first = firstAnswer(req.sessionId(), req.questionId(), userId);
+                    AnswerRecord first = firstAnswer(answerReq.sessionId(), answerReq.questionId(), userId);
                     if (first == null) {
                         throw error;
                     }
