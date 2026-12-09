@@ -1,7 +1,7 @@
 # Environment and secrets
 .env
 .env.*
-!.env.example
+!*.env.example
 
 # Python
 .venv/
@@ -14,10 +14,28 @@ __pycache__/
 # Node and frontend
 node_modules/
 dist/
+.tools/
+npm-debug.log*
+.vite/
+frontend/e2e/output/
+
+# Java / Maven
+target/
+*.class
+compile.log
+package.log
+
+# Runtime data
+backend/data/
+data/
+*.mv.db
+*.trace.db
+*.err
 
 # Editors and operating systems
 .vscode/
 .idea/
+*.iml
 .DS_Store
 Thumbs.db
 
