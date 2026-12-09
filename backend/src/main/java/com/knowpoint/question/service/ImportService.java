@@ -3,8 +3,8 @@ package com.knowpoint.question.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.knowpoint.bank.entity.QuestionBank;
 import com.knowpoint.bank.mapper.QuestionBankMapper;
+import com.knowpoint.bank.service.BankService;
 import com.knowpoint.common.exception.BizException;
-import com.knowpoint.common.security.UserContext;
 import com.knowpoint.knowledge.entity.QuestionAnalysis;
 import com.knowpoint.knowledge.mapper.QuestionAnalysisMapper;
 import com.knowpoint.knowledge.service.KnowledgeService;
@@ -23,6 +23,8 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -55,24 +57,15 @@ public class ImportService {
     private final QuestionBankMapper bankMapper;
     private final ImportTaskMapper taskMapper;
     private final KnowledgeService knowledgeService;
-    private final TransactionTemplate transactionTemplate;
+    private final BankService bankService;
+    private final PlatformTransactionManager transactionManager;
 
     public record ImportResult(Long taskId, int total, int success, int fail, int duplicate,
                                int aiClassified, int aiFailed, List<String> errors) {
     }
 
     public ImportResult importFile(MultipartFile file, Long bankId, Long userId) {
-        QuestionBank bank = bankMapper.selectById(bankId);
-        if (bank == null) {
-            throw BizException.notFound("题库");
-        }
-        boolean admin = "ADMIN".equals(UserContext.role());
-        if ("PUBLIC".equals(bank.getVisibility()) && !admin) {
-            throw BizException.forbidden("公共题库只能由管理员维护");
-        }
-        if (!admin && !userId.equals(bank.getOwnerId())) {
-            throw BizException.forbidden("无权向该题库导入题目");
-        }
+        QuestionBank bank = bankService.requireManage(bankId, userId);
         String filename = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
         String lower = filename.toLowerCase(Locale.ROOT);
         List<Map<String, String>> rows;
@@ -150,7 +143,7 @@ public class ImportService {
             }
 
             try {
-                Long questionId = transactionTemplate.execute(status ->
+                Long questionId = newRowTransaction().execute(status ->
                         insertQuestion(row, bankId, userId, filename, content, answer, options));
                 if (questionId == null) {
                     throw new IllegalStateException("题目导入事务未返回题目 ID");
@@ -184,6 +177,12 @@ public class ImportService {
         bankMapper.updateById(bank);
 
         return new ImportResult(task.getId(), rows.size(), success, fail, duplicate, aiClassified, aiFailed, errors);
+    }
+
+    private TransactionTemplate newRowTransaction() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
     }
 
     private Long insertQuestion(Map<String, String> row, Long bankId, Long userId, String filename,
