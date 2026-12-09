@@ -50,6 +50,15 @@ public class PracticeService {
     public record SessionVO(String sessionId, String mode, int total, QuestionVO first) {
     }
 
+    public record SessionStateVO(String sessionId, String mode, int total, int currentIndex,
+                                 List<SessionQuestionVO> questions) {
+    }
+
+    public record SessionQuestionVO(int index, Long questionId, boolean answered, QuestionVO question,
+                                    String selectedAnswer, Boolean correct, String standardAnswer,
+                                    Integer durationSeconds, LocalDateTime answeredAt) {
+    }
+
     public record AnswerReq(String sessionId, Long questionId, String selectedAnswer,
                             Integer durationSeconds, String mode) {
     }
@@ -145,6 +154,32 @@ public class PracticeService {
             throw new BizException(404, "练习会话已过期，请重新开始");
         }
         return state;
+    }
+
+    public SessionStateVO sessionState(String sessionId, Long userId) {
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
+        Map<Long, AnswerRecord> answers = sessionAnswers(state, userId);
+        List<SessionQuestionVO> questions = new ArrayList<>();
+        int currentIndex = state.getQuestionIds().size();
+        for (int i = 0; i < state.getQuestionIds().size(); i++) {
+            Long questionId = state.getQuestionIds().get(i);
+            AnswerRecord answer = answers.get(questionId);
+            if (answer == null && currentIndex == state.getQuestionIds().size()) {
+                currentIndex = i;
+            }
+            QuestionVO question = questionService.detail(questionId, answer != null, userId);
+            if (answer == null) {
+                questions.add(new SessionQuestionVO(i, questionId, false, question,
+                        null, null, null, null, null));
+            } else {
+                question.setStandardAnswer(answer.getStandardAnswer());
+                questions.add(new SessionQuestionVO(i, questionId, true, question,
+                        answer.getSelectedAnswer(), answer.getIsCorrect() != null && answer.getIsCorrect() == 1,
+                        answer.getStandardAnswer(), answer.getDurationSeconds(), answer.getAnsweredAt()));
+            }
+        }
+        return new SessionStateVO(state.getId(), state.getMode(), state.getQuestionIds().size(),
+                currentIndex, questions);
     }
 
     /**

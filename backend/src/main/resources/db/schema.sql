@@ -259,3 +259,29 @@ CREATE TABLE IF NOT EXISTS exam_record (
 );
 
 CREATE INDEX IF NOT EXISTS idx_exam_user ON exam_record (user_id, finished_at);
+
+
+CREATE TABLE IF NOT EXISTS practice_session (
+    id             VARCHAR(64) PRIMARY KEY,
+    user_id        BIGINT      NOT NULL,
+    mode           VARCHAR(30) NOT NULL,
+    bank_id        BIGINT,
+    knowledge_id   BIGINT,
+    total_count    INT         NOT NULL,
+    created_at     DATETIME    DEFAULT CURRENT_TIMESTAMP,
+    last_access_at DATETIME    DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_practice_session_user ON practice_session (user_id, last_access_at);
+
+CREATE TABLE IF NOT EXISTS practice_session_question (
+    id             BIGINT AUTO_INCREMENT PRIMARY KEY,
+    session_id     VARCHAR(64) NOT NULL,
+    question_id    BIGINT      NOT NULL,
+    question_order INT         NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_practice_session_question
+    ON practice_session_question (session_id, question_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_practice_session_order
+    ON practice_session_question (session_id, question_order);
