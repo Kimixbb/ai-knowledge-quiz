@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS answer_record (
     answered_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS uk_answer_session_question ON answer_record (session_id, question_id);
 CREATE INDEX IF NOT EXISTS idx_answer_user ON answer_record (user_id);
 CREATE INDEX IF NOT EXISTS idx_answer_question ON answer_record (question_id);
 CREATE INDEX IF NOT EXISTS idx_answer_time ON answer_record (answered_at);
