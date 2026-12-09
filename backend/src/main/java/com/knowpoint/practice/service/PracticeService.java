@@ -282,23 +282,42 @@ public class PracticeService {
     }
 
     public Map<String, Object> summary(String sessionId, Long userId) {
-        List<AnswerRecord> records = answerMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
-                .eq(AnswerRecord::getSessionId, sessionId)
-                .eq(AnswerRecord::getUserId, userId)
-                .orderByAsc(AnswerRecord::getId));
-        int total = records.size();
-        int correct = (int) records.stream().filter(r -> r.getIsCorrect() != null && r.getIsCorrect() == 1).count();
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
+        Map<Long, AnswerRecord> answers = sessionAnswers(state, userId);
+        int total = state.getQuestionIds().size();
+        int correct = (int) answers.values().stream()
+                .filter(answer -> answer.getIsCorrect() != null && answer.getIsCorrect() == 1)
+                .count();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("sessionId", sessionId);
         m.put("total", total);
+        m.put("answered", answers.size());
+        m.put("unanswered", total - answers.size());
         m.put("correct", correct);
         m.put("accuracy", total == 0 ? 0 : Math.round(correct * 1000.0 / total) / 10.0);
-        m.put("durationSeconds", records.stream()
-                .mapToInt(r -> r.getDurationSeconds() == null ? 0 : r.getDurationSeconds()).sum());
-        m.put("wrongQuestionIds", records.stream()
-                .filter(r -> r.getIsCorrect() != null && r.getIsCorrect() == 0)
-                .map(AnswerRecord::getQuestionId).toList());
+        m.put("durationSeconds", answers.values().stream()
+                .mapToInt(answer -> answer.getDurationSeconds() == null ? 0 : answer.getDurationSeconds()).sum());
+        m.put("wrongQuestionIds", state.getQuestionIds().stream()
+                .filter(questionId -> {
+                    AnswerRecord answer = answers.get(questionId);
+                    return answer != null && answer.getIsCorrect() != null && answer.getIsCorrect() == 0;
+                })
+                .toList());
         return m;
+    }
+
+    private Map<Long, AnswerRecord> sessionAnswers(PracticeSessionStore.SessionState state, Long userId) {
+        List<AnswerRecord> records = answerMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, state.getId())
+                .eq(AnswerRecord::getUserId, userId)
+                .orderByAsc(AnswerRecord::getId));
+        Map<Long, AnswerRecord> answers = new LinkedHashMap<>();
+        for (AnswerRecord answer : records) {
+            if (state.getQuestionIds().contains(answer.getQuestionId())) {
+                answers.putIfAbsent(answer.getQuestionId(), answer);
+            }
+        }
+        return answers;
     }
 
     public List<Map<String, Object>> history(Long userId, int page, int size) {
