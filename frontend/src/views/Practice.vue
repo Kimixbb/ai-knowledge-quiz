@@ -67,7 +67,10 @@
                 </p>
               </div>
               <div v-else class="analysis">
-                <p class="muted">这道题还没有解析，可以点击右侧「驾轻助手」现场提问。</p>
+                <p class="muted">这道题还没有解析，可以生成 AI 解析，或直接问驾轻助手。</p>
+                <el-button size="small" type="primary" :loading="generating" @click="generateExplanation">
+                  生成 AI 解析
+                </el-button>
               </div>
               <div class="result-actions">
                 <el-button @click="askAi">问问驾轻</el-button>
@@ -146,6 +149,7 @@ const question = ref(null)
 const selected = ref('')
 const submitted = ref(false)
 const submitting = ref(false)
+const generating = ref(false)
 const result = ref(null)
 const elapsed = ref(0)
 const summary = ref({})
@@ -225,6 +229,17 @@ async function submit() {
     submitted.value = true
   } finally {
     submitting.value = false
+  }
+}
+
+async function generateExplanation() {
+  if (!result.value?.question?.id || generating.value) return
+  generating.value = true
+  try {
+    result.value.question = await api.post(`/questions/${result.value.question.id}/analyze`)
+    ElMessage.success('AI 解析已生成')
+  } finally {
+    generating.value = false
   }
 }
 

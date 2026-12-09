@@ -33,7 +33,10 @@
                   :title="`标准答案：${question.standardAnswer}`" />
 
         <div v-if="analysis" class="analysis mt16">
-          <h4>解析</h4>
+          <div class="flex-between">
+            <h4>解析</h4>
+            <el-button link size="small" :loading="generating" @click="generateExplanation">重新生成</el-button>
+          </div>
           <p class="pre">{{ analysis.correctExplanation }}</p>
           <div v-if="optionAnalysis.length" class="opt-analysis">
             <div v-for="item in optionAnalysis" :key="item.key" class="oa-line">
@@ -44,6 +47,9 @@
         </div>
         <div v-else class="mt16">
           <el-empty description="这道题还没有解析" :image-size="80">
+            <el-button size="small" type="primary" :loading="generating" @click="generateExplanation">
+              生成 AI 解析
+            </el-button>
             <el-button size="small" @click="chatVisible = true">问问驾轻</el-button>
           </el-empty>
         </div>
@@ -85,6 +91,7 @@ import ChatDrawer from '../components/ChatDrawer.vue'
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
+const generating = ref(false)
 const notFound = ref(false)
 const question = ref({ options: [], knowledgePoints: [] })
 const bankName = ref('题库')
@@ -126,6 +133,17 @@ async function load() {
     notFound.value = true
   } finally {
     loading.value = false
+  }
+}
+
+async function generateExplanation() {
+  if (!question.value?.id || generating.value) return
+  generating.value = true
+  try {
+    question.value = await api.post(`/questions/${question.value.id}/analyze`)
+    ElMessage.success('AI 解析已生成')
+  } finally {
+    generating.value = false
   }
 }
 
