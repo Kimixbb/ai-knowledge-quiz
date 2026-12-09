@@ -109,7 +109,8 @@
       </div>
     </template>
 
-    <chat-drawer v-model="chatVisible" :question-id="question?.id" :question-title="question?.content" />
+    <chat-drawer v-model="chatVisible" :question-id="question?.id" :question-title="question?.content"
+                 :practice-session-id="sessionId" />
 
     <el-dialog v-model="summaryVisible" title="练习结果" width="460px">
       <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr)">
@@ -248,7 +249,9 @@ async function finish() {
 
 function again() {
   summaryVisible.value = false
-  router.replace({ path: '/practice', query: { ...route.query, t: Date.now() } })
+  const query = { ...route.query, t: Date.now() }
+  delete query.sessionId
+  router.replace({ path: '/practice', query })
   location.reload()
 }
 
@@ -288,19 +291,43 @@ function onKey(e) {
   }
 }
 
+async function restoreSession(id) {
+  const state = await api.get(`/practice/sessions/${id}`)
+  sessionId.value = state.sessionId
+  total.value = state.total
+  index.value = Math.min(state.currentIndex, Math.max(state.total - 1, 0))
+  const current = state.questions[index.value]
+  if (!current) return
+  question.value = current.question
+  selected.value = current.selectedAnswer || ''
+  submitted.value = current.answered
+  elapsed.value = current.durationSeconds || 0
+  result.value = current.answered ? {
+    correct: current.correct,
+    standardAnswer: current.standardAnswer,
+    selectedAnswer: current.selectedAnswer,
+    question: current.question
+  } : null
+}
+
 onMounted(async () => {
   loading.value = true
   try {
-    const session = await api.post('/practice/sessions', {
-      mode: mode.value,
-      bankId: bankId.value,
-      knowledgeId: knowledgeId.value,
-      questionId: questionId.value,
-      size: size.value
-    })
-    sessionId.value = session.sessionId
-    total.value = session.total
-    question.value = session.first
+    if (route.query.sessionId) {
+      await restoreSession(String(route.query.sessionId))
+    } else {
+      const session = await api.post('/practice/sessions', {
+        mode: mode.value,
+        bankId: bankId.value,
+        knowledgeId: knowledgeId.value,
+        questionId: questionId.value,
+        size: size.value
+      })
+      sessionId.value = session.sessionId
+      total.value = session.total
+      question.value = session.first
+      await router.replace({ path: '/practice', query: { ...route.query, sessionId: session.sessionId } })
+    }
     window.addEventListener('keydown', onKey)
     timer = setInterval(() => {
       if (!submitted.value) elapsed.value += 1

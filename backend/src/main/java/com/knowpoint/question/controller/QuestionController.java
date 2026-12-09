@@ -30,7 +30,7 @@ public class QuestionController {
 
     @GetMapping("/questions/{id}")
     public Result<QuestionVO> detail(@PathVariable Long id) {
-        return Result.ok(questionService.detail(id, true, UserContext.requireId()));
+        return Result.ok(questionService.userDetail(id, UserContext.requireId()));
     }
 
     @PostMapping("/questions")
@@ -51,7 +51,7 @@ public class QuestionController {
 
     @GetMapping("/questions/{id}/analysis")
     public Result<QuestionVO> analysis(@PathVariable Long id) {
-        return Result.ok(questionService.detail(id, true, UserContext.requireId()));
+        return Result.ok(questionService.userDetail(id, UserContext.requireId()));
     }
 
     @PostMapping("/questions/{id}/analyze")

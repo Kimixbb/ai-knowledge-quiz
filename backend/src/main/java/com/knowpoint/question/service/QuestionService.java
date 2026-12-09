@@ -62,26 +62,47 @@ public class QuestionService {
     }
 
     public QuestionVO detail(Long id, boolean withAnswer, Long userId) {
+        Question q = requireQuestion(id);
+        if (userId == null) {
+            throw new BizException(401, "未登录");
+        }
+        bankService.requireReadable(q.getBankId(), userId);
+        return toVO(q, withAnswer, userId);
+    }
+
+    public QuestionVO userDetail(Long id, Long userId) {
+        Question q = requireQuestion(id);
+        bankService.requireReadable(q.getBankId(), userId);
+        return toVO(q, true, userId);
+    }
+
+    public void requireAnalysisAccess(Long id, Long userId) {
+        Question q = requireQuestion(id);
+        bankService.requireReadable(q.getBankId(), userId);
+        if (!canManage(q, userId)) {
+            throw BizException.forbidden("只有题库创建者或管理员可以重新生成解析");
+        }
+    }
+
+    private Question requireQuestion(Long id) {
         Question q = questionMapper.selectById(id);
         if (q == null) {
             throw BizException.notFound("题目");
         }
-        return toVO(q, withAnswer, userId);
+        return q;
+    }
+
+    private boolean canManage(Question q, Long userId) {
+        if ("ADMIN".equals(UserContext.role())) {
+            return true;
+        }
+        QuestionBank bank = bankMapper.selectById(q.getBankId());
+        return bank != null && userId.equals(bank.getOwnerId());
     }
 
     @Transactional
     public QuestionVO create(QuestionCreateReq req, Long userId) {
-        QuestionBank bank = bankMapper.selectById(req.bankId());
-        if (bank == null) {
-            throw BizException.notFound("题库");
-        }
-        boolean admin = "ADMIN".equals(UserContext.role());
-        if ("PUBLIC".equals(bank.getVisibility()) && !admin) {
-            throw BizException.forbidden("公共题库只能由管理员维护");
-        }
-        if (!admin && !userId.equals(bank.getOwnerId())) {
-            throw BizException.forbidden("无权向该题库添加题目");
-        }
+        bankService.requireManage(req.bankId(), userId);
         String answer = req.answer().trim().toUpperCase();
         boolean keyExists = req.options().stream().anyMatch(o -> o.key().equalsIgnoreCase(answer));
         if (!keyExists) {
@@ -159,21 +180,15 @@ public class QuestionService {
     }
 
     private void requireManage(Question q, Long userId) {
-        if ("ADMIN".equals(UserContext.role())) {
-            return;
-        }
-        QuestionBank bank = bankMapper.selectById(q.getBankId());
-        if (bank == null || !userId.equals(bank.getOwnerId())) {
+        if (!canManage(q, userId)) {
             throw BizException.forbidden("无权修改该题目");
         }
     }
 
     @Transactional
     public QuestionVO analyze(Long questionId, Long userId) {
-        Question q = questionMapper.selectById(questionId);
-        if (q == null) {
-            throw BizException.notFound("题目");
-        }
+        requireAnalysisAccess(questionId, userId);
+        Question q = requireQuestion(questionId);
         List<QuestionOption> options = listOptions(questionId);
         List<AiService.Option> aiOptions = options.stream()
                 .map(o -> new AiService.Option(o.getOptionKey(), o.getOptionContent())).toList();
