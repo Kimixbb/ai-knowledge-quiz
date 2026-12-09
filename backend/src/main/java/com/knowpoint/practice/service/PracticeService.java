@@ -18,8 +18,10 @@ import com.knowpoint.question.service.QuestionService;
 import com.knowpoint.question.vo.QuestionVO;
 import com.knowpoint.recommendation.service.RecommendService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 @Service
 @RequiredArgsConstructor
@@ -41,8 +44,20 @@ public class PracticeService {
     private final MasteryService masteryService;
     private final RecommendService recommendService;
     private final PracticeSessionStore sessionStore;
+    private final TransactionTemplate transactionTemplate;
+    private final Object[] submitLocks = IntStream.range(0, 256)
+            .mapToObj(index -> new Object()).toArray(Object[]::new);
 
     public record SessionVO(String sessionId, String mode, int total, QuestionVO first) {
+    }
+
+    public record SessionStateVO(String sessionId, String mode, int total, int currentIndex,
+                                 List<SessionQuestionVO> questions) {
+    }
+
+    public record SessionQuestionVO(int index, Long questionId, boolean answered, QuestionVO question,
+                                    String selectedAnswer, Boolean correct, String standardAnswer,
+                                    Integer durationSeconds, LocalDateTime answeredAt) {
     }
 
     public record AnswerReq(String sessionId, Long questionId, String selectedAnswer,
@@ -60,7 +75,7 @@ public class PracticeService {
         List<Long> ids = switch (m) {
             case "SEQUENTIAL" -> bankQuestions(bankId);
             case "RANDOM" -> {
-                List<Long> all = bankQuestions(bankId);
+                List<Long> all = new ArrayList<>(bankQuestions(bankId));
                 Collections.shuffle(all);
                 yield all;
             }
@@ -124,14 +139,48 @@ public class PracticeService {
     }
 
     public QuestionVO next(String sessionId, int index, Long userId) {
-        PracticeSessionStore.SessionState state = sessionStore.get(sessionId);
-        if (state == null || !state.getUserId().equals(userId)) {
-            throw new BizException(404, "练习会话已过期，请重新开始");
-        }
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
         if (index < 0 || index >= state.getQuestionIds().size()) {
             return null;
         }
         return questionService.detail(state.getQuestionIds().get(index), false, userId);
+    }
+
+    private PracticeSessionStore.SessionState requireSession(String sessionId, Long userId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new BizException("练习会话不能为空");
+        }
+        PracticeSessionStore.SessionState state = sessionStore.get(sessionId);
+        if (state == null || !state.getUserId().equals(userId)) {
+            throw new BizException(404, "练习会话已过期，请重新开始");
+        }
+        return state;
+    }
+
+    public SessionStateVO sessionState(String sessionId, Long userId) {
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
+        Map<Long, AnswerRecord> answers = sessionAnswers(state, userId);
+        List<SessionQuestionVO> questions = new ArrayList<>();
+        int currentIndex = state.getQuestionIds().size();
+        for (int i = 0; i < state.getQuestionIds().size(); i++) {
+            Long questionId = state.getQuestionIds().get(i);
+            AnswerRecord answer = answers.get(questionId);
+            if (answer == null && currentIndex == state.getQuestionIds().size()) {
+                currentIndex = i;
+            }
+            QuestionVO question = questionService.detail(questionId, answer != null, userId);
+            if (answer == null) {
+                questions.add(new SessionQuestionVO(i, questionId, false, question,
+                        null, null, null, null, null));
+            } else {
+                question.setStandardAnswer(answer.getStandardAnswer());
+                questions.add(new SessionQuestionVO(i, questionId, true, question,
+                        answer.getSelectedAnswer(), answer.getIsCorrect() != null && answer.getIsCorrect() == 1,
+                        answer.getStandardAnswer(), answer.getDurationSeconds(), answer.getAnsweredAt()));
+            }
+        }
+        return new SessionStateVO(state.getId(), state.getMode(), state.getQuestionIds().size(),
+                currentIndex, questions);
     }
 
     /**
@@ -167,13 +216,55 @@ public class PracticeService {
         return correct;
     }
 
-    @Transactional
     public AnswerResultVO submit(AnswerReq req, Long userId) {
-        boolean correct = record(userId, req.questionId(), req.selectedAnswer(), req.sessionId(),
-                req.mode(), req.durationSeconds(), true);
-        Question q = questionMapper.selectById(req.questionId());
-        String selected = req.selectedAnswer() == null ? "" : req.selectedAnswer().trim().toUpperCase();
+        PracticeSessionStore.SessionState state = requireSession(req.sessionId(), userId);
+        if (!state.getQuestionIds().contains(req.questionId())) {
+            throw new BizException("题目不属于当前练习会话");
+        }
+        AnswerReq answerReq = new AnswerReq(req.sessionId(), req.questionId(), req.selectedAnswer(),
+                req.durationSeconds(), state.getMode());
+        Object lock = submitLocks[Math.floorMod(req.sessionId().hashCode(), submitLocks.length)];
+        synchronized (lock) {
+            try {
+                return transactionTemplate.execute(status -> doSubmit(answerReq, userId));
+            } catch (DuplicateKeyException error) {
+                return transactionTemplate.execute(status -> {
+                    AnswerRecord first = firstAnswer(answerReq.sessionId(), answerReq.questionId(), userId);
+                    if (first == null) {
+                        throw error;
+                    }
+                    return answerResult(first, userId);
+                });
+            }
+        }
+    }
+
+    private AnswerResultVO doSubmit(AnswerReq req, Long userId) {
+        AnswerRecord answer = firstAnswer(req.sessionId(), req.questionId(), userId);
+        if (answer == null) {
+            record(userId, req.questionId(), req.selectedAnswer(), req.sessionId(),
+                    req.mode(), req.durationSeconds(), true);
+            answer = firstAnswer(req.sessionId(), req.questionId(), userId);
+        }
+        return answerResult(answer, userId);
+    }
+
+    private AnswerRecord firstAnswer(String sessionId, Long questionId, Long userId) {
+        return answerMapper.selectOne(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, sessionId)
+                .eq(AnswerRecord::getQuestionId, questionId)
+                .eq(AnswerRecord::getUserId, userId)
+                .orderByAsc(AnswerRecord::getId)
+                .last("limit 1"));
+    }
+
+    private AnswerResultVO answerResult(AnswerRecord answer, Long userId) {
+        Question q = questionMapper.selectById(answer.getQuestionId());
+        if (q == null) {
+            throw BizException.notFound("题目");
+        }
         QuestionVO vo = questionService.detail(q.getId(), true, userId);
+        vo.setStandardAnswer(answer.getStandardAnswer());
         Double score = null;
         String status = null;
         List<QuestionKnowledge> links = qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
@@ -186,7 +277,8 @@ public class PracticeService {
                 status = uk.getMasteryStatus();
             }
         }
-        return new AnswerResultVO(correct, q.getStandardAnswer(), selected, vo, score, status);
+        return new AnswerResultVO(answer.getIsCorrect() != null && answer.getIsCorrect() == 1,
+                answer.getStandardAnswer(), answer.getSelectedAnswer(), vo, score, status);
     }
 
     private void updateWrongBook(Long userId, Long questionId, boolean correct) {
@@ -226,23 +318,42 @@ public class PracticeService {
     }
 
     public Map<String, Object> summary(String sessionId, Long userId) {
-        List<AnswerRecord> records = answerMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
-                .eq(AnswerRecord::getSessionId, sessionId)
-                .eq(AnswerRecord::getUserId, userId)
-                .orderByAsc(AnswerRecord::getId));
-        int total = records.size();
-        int correct = (int) records.stream().filter(r -> r.getIsCorrect() != null && r.getIsCorrect() == 1).count();
+        PracticeSessionStore.SessionState state = requireSession(sessionId, userId);
+        Map<Long, AnswerRecord> answers = sessionAnswers(state, userId);
+        int total = state.getQuestionIds().size();
+        int correct = (int) answers.values().stream()
+                .filter(answer -> answer.getIsCorrect() != null && answer.getIsCorrect() == 1)
+                .count();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("sessionId", sessionId);
         m.put("total", total);
+        m.put("answered", answers.size());
+        m.put("unanswered", total - answers.size());
         m.put("correct", correct);
         m.put("accuracy", total == 0 ? 0 : Math.round(correct * 1000.0 / total) / 10.0);
-        m.put("durationSeconds", records.stream()
-                .mapToInt(r -> r.getDurationSeconds() == null ? 0 : r.getDurationSeconds()).sum());
-        m.put("wrongQuestionIds", records.stream()
-                .filter(r -> r.getIsCorrect() != null && r.getIsCorrect() == 0)
-                .map(AnswerRecord::getQuestionId).toList());
+        m.put("durationSeconds", answers.values().stream()
+                .mapToInt(answer -> answer.getDurationSeconds() == null ? 0 : answer.getDurationSeconds()).sum());
+        m.put("wrongQuestionIds", state.getQuestionIds().stream()
+                .filter(questionId -> {
+                    AnswerRecord answer = answers.get(questionId);
+                    return answer != null && answer.getIsCorrect() != null && answer.getIsCorrect() == 0;
+                })
+                .toList());
         return m;
+    }
+
+    private Map<Long, AnswerRecord> sessionAnswers(PracticeSessionStore.SessionState state, Long userId) {
+        List<AnswerRecord> records = answerMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, state.getId())
+                .eq(AnswerRecord::getUserId, userId)
+                .orderByAsc(AnswerRecord::getId));
+        Map<Long, AnswerRecord> answers = new LinkedHashMap<>();
+        for (AnswerRecord answer : records) {
+            if (state.getQuestionIds().contains(answer.getQuestionId())) {
+                answers.putIfAbsent(answer.getQuestionId(), answer);
+            }
+        }
+        return answers;
     }
 
     public List<Map<String, Object>> history(Long userId, int page, int size) {
