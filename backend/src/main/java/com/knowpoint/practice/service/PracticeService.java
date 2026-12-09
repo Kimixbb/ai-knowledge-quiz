@@ -60,7 +60,7 @@ public class PracticeService {
         List<Long> ids = switch (m) {
             case "SEQUENTIAL" -> bankQuestions(bankId);
             case "RANDOM" -> {
-                List<Long> all = bankQuestions(bankId);
+                List<Long> all = new ArrayList<>(bankQuestions(bankId));
                 Collections.shuffle(all);
                 yield all;
             }
