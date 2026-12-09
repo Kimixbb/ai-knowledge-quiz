@@ -17,7 +17,7 @@ public class QuestionVO {
     private Integer difficulty;
     private List<OptionVO> options;
     private List<KpVO> knowledgePoints;
-    /** 仅在作答后返回 */
+    /** 练习待作答状态下不返回 */
     private String standardAnswer;
     private AnalysisVO analysis;
     private Boolean favorite;

@@ -38,7 +38,9 @@ public class AiController {
 
     @PostMapping("/questions/{id}/similar")
     public Result<String> similar(@PathVariable Long id) {
-        QuestionVO vo = questionService.detail(id, true, UserContext.requireId());
+        Long userId = UserContext.requireId();
+        questionService.requireAnalysisAccess(id, userId);
+        QuestionVO vo = questionService.detail(id, true, userId);
         List<AiService.Option> options = vo.getOptions().stream()
                 .map(o -> new AiService.Option(o.key(), o.content())).toList();
         return Result.ok(aiService.similar(new AiService.ExplainInput(

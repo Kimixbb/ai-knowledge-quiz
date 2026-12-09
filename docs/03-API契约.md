@@ -44,7 +44,7 @@ POST /auth/login
 | POST | `/banks/{id}/import` | 导入 xlsx/xls/csv，`multipart/form-data`，字段名 `file` |
 | GET | `/banks/{id}/coverage` | 知识点覆盖统计 |
 | GET | `/subjects` / POST `/subjects` | 学科列表 / 新建 |
-| GET | `/questions/{id}` | 题目详情（含解析） |
+| GET | `/questions/{id}` | 题目详情；有题库访问权限即可预览答案和解析 |
 | POST | `/questions` | 新建题目 |
 | PUT | `/questions/{id}` | 修改题目 |
 | DELETE | `/questions/{id}` | 删除题目 |

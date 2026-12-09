@@ -109,7 +109,8 @@ public class ChatService {
             return new AiService.QuestionContext("（用户未指定题目，可做通用学科答疑）",
                     List.of(), "", null, List.of(), null);
         }
-        QuestionVO vo = questionService.detail(questionId, true, userId);
+        boolean revealAnswer = questionService.canViewAnswer(questionId, userId);
+        QuestionVO vo = questionService.detail(questionId, revealAnswer, userId);
         List<AiService.Option> options = vo.getOptions().stream()
                 .map(o -> new AiService.Option(o.key(), o.content())).toList();
         List<String> kps = vo.getKnowledgePoints() == null ? List.of()
@@ -120,7 +121,8 @@ public class ChatService {
                 .orderByDesc(AnswerRecord::getId)
                 .last("limit 1"));
         String explanation = vo.getAnalysis() == null ? null : vo.getAnalysis().correctExplanation();
-        return new AiService.QuestionContext(vo.getContent(), options, vo.getStandardAnswer(),
+        String contextAnswer = revealAnswer ? vo.getStandardAnswer() : "用户尚未提交本题，不得提供或暗示标准答案";
+        return new AiService.QuestionContext(vo.getContent(), options, contextAnswer,
                 last == null ? null : last.getSelectedAnswer(), kps, explanation);
     }
 
