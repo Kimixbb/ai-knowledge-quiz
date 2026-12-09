@@ -7,6 +7,8 @@ import com.knowpoint.practice.mapper.PracticeSessionMapper;
 import com.knowpoint.practice.mapper.PracticeSessionQuestionMapper;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +22,9 @@ public class PracticeSessionStore {
 
     private final PracticeSessionMapper sessionMapper;
     private final PracticeSessionQuestionMapper questionMapper;
+
+    @Value("${knowpoint.practice.session-expire-hours:24}")
+    private int sessionExpireHours;
 
     @Getter
     public static class SessionState {
@@ -74,12 +79,30 @@ public class PracticeSessionStore {
         if (session == null) {
             return null;
         }
+        session.setLastAccessAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
         List<Long> questionIds = questionMapper.selectList(new LambdaQueryWrapper<PracticeSessionQuestion>()
                         .eq(PracticeSessionQuestion::getSessionId, id)
                         .orderByAsc(PracticeSessionQuestion::getQuestionOrder))
                 .stream().map(PracticeSessionQuestion::getQuestionId).toList();
         return new SessionState(session.getId(), session.getUserId(), session.getMode(), session.getBankId(),
                 session.getKnowledgeId(), questionIds);
+    }
+
+    @Scheduled(fixedDelayString = "${knowpoint.practice.session-cleanup-delay-ms:3600000}")
+    @Transactional
+    public int removeExpiredSessions() {
+        LocalDateTime cutoff = LocalDateTime.now().minusHours(sessionExpireHours);
+        List<PracticeSession> expired = sessionMapper.selectList(new LambdaQueryWrapper<PracticeSession>()
+                .lt(PracticeSession::getLastAccessAt, cutoff));
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        List<String> sessionIds = expired.stream().map(PracticeSession::getId).toList();
+        questionMapper.delete(new LambdaQueryWrapper<PracticeSessionQuestion>()
+                .in(PracticeSessionQuestion::getSessionId, sessionIds));
+        return sessionMapper.delete(new LambdaQueryWrapper<PracticeSession>()
+                .in(PracticeSession::getId, sessionIds));
     }
 
     @Transactional

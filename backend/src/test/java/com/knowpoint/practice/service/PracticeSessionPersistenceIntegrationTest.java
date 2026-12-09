@@ -1,6 +1,7 @@
 package com.knowpoint.practice.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.knowpoint.practice.entity.PracticeSession;
 import com.knowpoint.practice.entity.PracticeSessionQuestion;
 import com.knowpoint.practice.mapper.PracticeSessionMapper;
 import com.knowpoint.practice.mapper.PracticeSessionQuestionMapper;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,6 +35,9 @@ class PracticeSessionPersistenceIntegrationTest {
 
     @Autowired
     private QuestionService questionService;
+
+    @Autowired
+    private PracticeSessionStore sessionStore;
 
     @Test
     void restoresSessionAndAnswerStateFromDatabase() {
@@ -66,5 +71,23 @@ class PracticeSessionPersistenceIntegrationTest {
         assertNull(unanswered.standardAnswer());
         assertNull(unanswered.question().getStandardAnswer());
         assertEquals(2, practiceService.summary(session.sessionId(), 2L).get("unanswered"));
+    }
+
+    @Test
+    void touchesSessionAndRemovesExpiredState() throws Exception {
+        PracticeService.SessionVO session = practiceService.create("SEQUENTIAL", 1L, null, null, 2, 2L);
+        PracticeSession before = sessionMapper.selectById(session.sessionId());
+        Thread.sleep(20);
+
+        sessionStore.get(session.sessionId());
+        PracticeSession touched = sessionMapper.selectById(session.sessionId());
+        assertTrue(touched.getLastAccessAt().isAfter(before.getLastAccessAt()));
+
+        touched.setLastAccessAt(LocalDateTime.now().minusHours(48));
+        sessionMapper.updateById(touched);
+        assertEquals(1, sessionStore.removeExpiredSessions());
+        assertNull(sessionMapper.selectById(session.sessionId()));
+        assertEquals(0L, sessionQuestionMapper.selectCount(new LambdaQueryWrapper<PracticeSessionQuestion>()
+                .eq(PracticeSessionQuestion::getSessionId, session.sessionId())));
     }
 }

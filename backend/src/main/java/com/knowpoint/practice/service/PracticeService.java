@@ -29,7 +29,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 
 @Service
 @RequiredArgsConstructor
@@ -45,7 +45,8 @@ public class PracticeService {
     private final RecommendService recommendService;
     private final PracticeSessionStore sessionStore;
     private final TransactionTemplate transactionTemplate;
-    private final Map<String, Object> sessionLocks = new ConcurrentHashMap<>();
+    private final Object[] submitLocks = IntStream.range(0, 256)
+            .mapToObj(index -> new Object()).toArray(Object[]::new);
 
     public record SessionVO(String sessionId, String mode, int total, QuestionVO first) {
     }
@@ -222,7 +223,7 @@ public class PracticeService {
         }
         AnswerReq answerReq = new AnswerReq(req.sessionId(), req.questionId(), req.selectedAnswer(),
                 req.durationSeconds(), state.getMode());
-        Object lock = sessionLocks.computeIfAbsent(String.valueOf(req.sessionId()), key -> new Object());
+        Object lock = submitLocks[Math.floorMod(req.sessionId().hashCode(), submitLocks.length)];
         synchronized (lock) {
             try {
                 return transactionTemplate.execute(status -> doSubmit(answerReq, userId));
