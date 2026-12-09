@@ -7,6 +7,7 @@ import com.knowpoint.practice.mapper.AnswerRecordMapper;
 import com.knowpoint.practice.mapper.WrongQuestionMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.util.List;
@@ -27,6 +28,9 @@ class PracticeServiceIdempotencyIntegrationTest {
 
     @Autowired
     private PracticeService practiceService;
+
+    @Autowired
+    private AutowireCapableBeanFactory beanFactory;
 
     @Autowired
     private AnswerRecordMapper answerMapper;
@@ -69,6 +73,28 @@ class PracticeServiceIdempotencyIntegrationTest {
                 assertEquals("A", result.get().selectedAnswer());
             }
             assertEquals(1L, answerCount(session.sessionId(), 2L));
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void independentServiceInstancesReturnFirstAnswerOnUniqueConflict() throws Exception {
+        PracticeService secondService = beanFactory.createBean(PracticeService.class);
+        PracticeService.SessionVO session = practiceService.create("SINGLE", null, null, 3L, 1, 2L);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            List<Callable<PracticeService.AnswerResultVO>> tasks = List.of(
+                    () -> practiceService.submit(new PracticeService.AnswerReq(
+                            session.sessionId(), 3L, "A", 2, "SINGLE"), 2L),
+                    () -> secondService.submit(new PracticeService.AnswerReq(
+                            session.sessionId(), 3L, "A", 2, "SINGLE"), 2L));
+            List<Future<PracticeService.AnswerResultVO>> results = executor.invokeAll(tasks);
+
+            for (Future<PracticeService.AnswerResultVO> result : results) {
+                assertEquals("A", result.get().selectedAnswer());
+            }
+            assertEquals(1L, answerCount(session.sessionId(), 3L));
         } finally {
             executor.shutdownNow();
         }

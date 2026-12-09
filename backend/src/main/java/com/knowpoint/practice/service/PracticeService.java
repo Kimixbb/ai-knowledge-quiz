@@ -18,6 +18,7 @@ import com.knowpoint.question.service.QuestionService;
 import com.knowpoint.question.vo.QuestionVO;
 import com.knowpoint.recommendation.service.RecommendService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -174,7 +175,17 @@ public class PracticeService {
     public AnswerResultVO submit(AnswerReq req, Long userId) {
         Object lock = sessionLocks.computeIfAbsent(String.valueOf(req.sessionId()), key -> new Object());
         synchronized (lock) {
-            return transactionTemplate.execute(status -> doSubmit(req, userId));
+            try {
+                return transactionTemplate.execute(status -> doSubmit(req, userId));
+            } catch (DuplicateKeyException error) {
+                return transactionTemplate.execute(status -> {
+                    AnswerRecord first = firstAnswer(req.sessionId(), req.questionId(), userId);
+                    if (first == null) {
+                        throw error;
+                    }
+                    return answerResult(first, userId);
+                });
+            }
         }
     }
 
