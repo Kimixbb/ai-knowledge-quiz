@@ -97,7 +97,7 @@ public class QuestionService {
             return true;
         }
         QuestionBank bank = bankMapper.selectById(q.getBankId());
-        return bank != null && userId.equals(bank.getOwnerId());
+        return bank != null && userId != null && userId.equals(bank.getOwnerId());
     }
 
     @Transactional
@@ -276,6 +276,7 @@ public class QuestionService {
                 .standardAnswer(standardAnswer)
                 .analysis(analysisVO)
                 .favorite(favorite)
+                .manageable(canManage(q, userId))
                 .build();
     }
 

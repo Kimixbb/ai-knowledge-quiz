@@ -21,6 +21,8 @@ public class QuestionVO {
     private String standardAnswer;
     private AnalysisVO analysis;
     private Boolean favorite;
+    /** 当前用户是否可以维护该题（owner/admin） */
+    private Boolean manageable;
 
     public record OptionVO(String key, String content) {
     }
