@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.knowpoint.ai.AiService;
 import com.knowpoint.bank.entity.QuestionBank;
 import com.knowpoint.bank.mapper.QuestionBankMapper;
+import com.knowpoint.bank.service.BankService;
 import com.knowpoint.common.exception.BizException;
 import com.knowpoint.common.security.UserContext;
 import com.knowpoint.knowledge.entity.KnowledgePoint;
@@ -34,6 +35,7 @@ public class KnowledgeService {
     private final QuestionKnowledgeMapper qkMapper;
     private final QuestionMapper questionMapper;
     private final QuestionBankMapper bankMapper;
+    private final BankService bankService;
     private final QuestionService questionService;
     private final AiService aiService;
     private final com.knowpoint.analysis.mapper.UserKnowledgeMapper userKnowledgeMapper;
@@ -54,8 +56,12 @@ public class KnowledgeService {
                 .orderByAsc(KnowledgePoint::getLevel).orderByAsc(KnowledgePoint::getId));
 
         Map<Long, Long> countMap = new HashMap<>();
+        Map<Long, Question> questionCache = new HashMap<>();
         for (QuestionKnowledge qk : qkMapper.selectList(null)) {
-            countMap.merge(qk.getKnowledgeId(), 1L, Long::sum);
+            Question q = questionCache.computeIfAbsent(qk.getQuestionId(), questionMapper::selectById);
+            if (q != null && bankService.canRead(q.getBankId(), userId)) {
+                countMap.merge(qk.getKnowledgeId(), 1L, Long::sum);
+            }
         }
         Map<Long, Double> masteryMap = new HashMap<>();
         Map<Long, String> statusMap = new HashMap<>();
@@ -117,9 +123,7 @@ public class KnowledgeService {
         map.put("description", kp.getDescription());
         map.put("level", kp.getLevel());
         map.put("examWeight", kp.getExamWeight());
-        List<QuestionKnowledge> links = qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
-                .eq(QuestionKnowledge::getKnowledgeId, kpId));
-        map.put("questionCount", links.size());
+        map.put("questionCount", questionIdsOf(kpId, userId).size());
         List<KnowledgePoint> siblings = kpMapper.selectList(new LambdaQueryWrapper<KnowledgePoint>()
                 .eq(KnowledgePoint::getSubjectId, kp.getSubjectId())
                 .ne(KnowledgePoint::getId, kpId));
@@ -129,10 +133,19 @@ public class KnowledgeService {
         return map;
     }
 
-    public List<Long> questionIdsOf(Long kpId) {
-        return qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
+    public List<Long> questionIdsOf(Long kpId, Long userId) {
+        List<Long> ids = qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
                         .eq(QuestionKnowledge::getKnowledgeId, kpId)).stream()
                 .map(QuestionKnowledge::getQuestionId).distinct().toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return questionMapper.selectBatchIds(ids).stream()
+                .filter(q -> q.getStatus() != null && q.getStatus() == 1)
+                .filter(q -> bankService.canRead(q.getBankId(), userId))
+                .map(Question::getId)
+                .distinct()
+                .toList();
     }
 
     @Transactional
@@ -254,7 +267,8 @@ public class KnowledgeService {
         return kp;
     }
 
-    public List<Map<String, Object>> coverage(Long bankId) {
+    public List<Map<String, Object>> coverage(Long bankId, Long userId) {
+        bankService.requireReadable(bankId, userId);
         List<Question> questions = questionMapper.selectList(new LambdaQueryWrapper<Question>()
                 .eq(Question::getBankId, bankId));
         Map<Long, Long> counter = new HashMap<>();

@@ -55,7 +55,7 @@ public class KnowledgeController {
     public Result<PageResult<QuestionVO>> questions(@PathVariable Long id,
                                                     @RequestParam(defaultValue = "1") int page,
                                                     @RequestParam(defaultValue = "10") int size) {
-        List<Long> ids = knowledgeService.questionIdsOf(id);
+        List<Long> ids = knowledgeService.questionIdsOf(id, UserContext.requireId());
         int from = Math.min(ids.size(), Math.max(0, (page - 1) * size));
         int to = Math.min(ids.size(), from + size);
         List<QuestionVO> vos = new ArrayList<>();
@@ -89,6 +89,6 @@ public class KnowledgeController {
 
     @GetMapping("/banks/{bankId}/coverage")
     public Result<List<Map<String, Object>>> coverage(@PathVariable Long bankId) {
-        return Result.ok(knowledgeService.coverage(bankId));
+        return Result.ok(knowledgeService.coverage(bankId, UserContext.requireId()));
     }
 }
