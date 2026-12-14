@@ -91,6 +91,7 @@ file=@题库.xlsx
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/practice/sessions` | 创建练习，body `{mode, bankId, knowledgeId, size}` |
+| GET | `/practice/sessions/{id}` | 恢复会话、题目顺序、当前位置及逐题作答状态 |
 | GET | `/practice/sessions/{id}/next?index=` | 取第 index 题（不含答案） |
 | POST | `/practice/answers` | 提交答案 |
 | GET | `/practice/sessions/{id}/summary` | 交卷统计 |

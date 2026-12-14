@@ -38,6 +38,11 @@ public class PracticeController {
                 req.questionId(), req.size(), UserContext.requireId()));
     }
 
+    @GetMapping("/practice/sessions/{id}")
+    public Result<PracticeService.SessionStateVO> session(@PathVariable String id) {
+        return Result.ok(practiceService.sessionState(id, UserContext.requireId()));
+    }
+
     @GetMapping("/practice/sessions/{id}/next")
     public Result<QuestionVO> next(@PathVariable String id, @RequestParam(defaultValue = "0") int index) {
         return Result.ok(practiceService.next(id, index, UserContext.requireId()));

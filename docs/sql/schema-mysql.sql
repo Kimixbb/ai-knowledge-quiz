@@ -290,3 +290,29 @@ CREATE TABLE IF NOT EXISTS `exam_record` (
     PRIMARY KEY (`id`),
     KEY `idx_exam_user` (`user_id`, `finished_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='模拟考试成绩';
+
+
+-- 20. 练习会话 ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `practice_session` (
+    `id`             VARCHAR(64) NOT NULL,
+    `user_id`        BIGINT NOT NULL,
+    `mode`           VARCHAR(30) NOT NULL,
+    `bank_id`        BIGINT DEFAULT NULL,
+    `knowledge_id`   BIGINT DEFAULT NULL,
+    `total_count`    INT NOT NULL,
+    `created_at`     DATETIME DEFAULT CURRENT_TIMESTAMP,
+    `last_access_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_practice_session_user` (`user_id`, `last_access_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='持久化练习会话';
+
+-- 21. 练习会话题目 --------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `practice_session_question` (
+    `id`             BIGINT NOT NULL AUTO_INCREMENT,
+    `session_id`     VARCHAR(64) NOT NULL,
+    `question_id`    BIGINT NOT NULL,
+    `question_order` INT NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_practice_session_question` (`session_id`, `question_id`),
+    UNIQUE KEY `uk_practice_session_order` (`session_id`, `question_order`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='练习题目顺序与未答状态';
