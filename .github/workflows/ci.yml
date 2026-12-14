@@ -36,3 +36,15 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - name: Sync packaged frontend assets
+        run: |
+          rm -rf backend/src/main/resources/static
+          mkdir -p backend/src/main/resources/static
+          cp -r frontend/dist/. backend/src/main/resources/static/
+      - name: Check packaged frontend assets are committed
+        run: |
+          if [ -n "$(git status --porcelain -- backend/src/main/resources/static)" ]; then
+            echo "Packaged frontend assets are out of date. Sync frontend/dist and commit backend/src/main/resources/static."
+            git status --short -- backend/src/main/resources/static
+            exit 1
+          fi
