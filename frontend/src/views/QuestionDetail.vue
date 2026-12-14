@@ -7,6 +7,7 @@
         <div class="page-sub">{{ bankName }} · 难度 {{ question.difficulty }} · 题目 #{{ question.id }}</div>
       </div>
       <div class="flex-between" style="gap: 8px">
+        <el-button v-if="question.manageable" @click="openKpEditor">编辑知识点</el-button>
         <el-button @click="toggleFavorite">{{ question.favorite ? '取消收藏' : '收藏题目' }}</el-button>
         <el-button type="primary" @click="chatVisible = true">问问驾轻</el-button>
       </div>
@@ -80,11 +81,31 @@
     </div>
 
     <chat-drawer v-model="chatVisible" :question-id="question.id" :question-title="question.content" />
+
+    <el-dialog v-model="kpDialogVisible" title="编辑知识点" width="480px">
+      <el-form label-width="90px">
+        <el-form-item label="主知识点">
+          <el-select v-model="kpForm.primaryKpId" filterable placeholder="选择主知识点" style="width: 100%">
+            <el-option v-for="kp in kpOptions" :key="kp.id" :label="kp.name" :value="kp.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="次知识点">
+          <el-select v-model="kpForm.secondaryKpIds" multiple filterable placeholder="可多选"
+                     style="width: 100%">
+            <el-option v-for="kp in secondaryKpOptions" :key="kp.id" :label="kp.name" :value="kp.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="kpDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingKp" @click="saveKnowledge">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, CircleCheckFilled } from '@element-plus/icons-vue'
@@ -99,6 +120,10 @@ const notFound = ref(false)
 const question = ref({ options: [], knowledgePoints: [] })
 const bankName = ref('题库')
 const chatVisible = ref(false)
+const kpDialogVisible = ref(false)
+const savingKp = ref(false)
+const kpOptions = ref([])
+const kpForm = reactive({ primaryKpId: null, secondaryKpIds: [] })
 
 const analysis = computed(() => question.value.analysis || null)
 const optionAnalysis = computed(() => {
@@ -106,6 +131,7 @@ const optionAnalysis = computed(() => {
   if (!map) return []
   return Object.keys(map).map((key) => ({ key, text: map[key] }))
 })
+const secondaryKpOptions = computed(() => kpOptions.value.filter(kp => kp.id !== kpForm.primaryKpId))
 
 function goBack() {
   if (window.history.length > 1) {
@@ -147,6 +173,48 @@ async function generateExplanation() {
     ElMessage.success('AI 解析已生成')
   } finally {
     generating.value = false
+  }
+}
+
+function flattenKpTree(nodes, out = []) {
+  for (const node of nodes || []) {
+    out.push({ id: node.id, name: node.name })
+    if (node.children?.length) flattenKpTree(node.children, out)
+  }
+  return out
+}
+
+async function openKpEditor() {
+  if (!question.value.manageable) return
+  try {
+    if (kpOptions.value.length === 0) {
+      kpOptions.value = flattenKpTree(await api.get('/knowledge/tree'))
+    }
+    const current = question.value.knowledgePoints || []
+    kpForm.primaryKpId = current[0]?.id || null
+    kpForm.secondaryKpIds = current.slice(1).map(kp => kp.id)
+    kpDialogVisible.value = true
+  } catch (e) {
+    ElMessage.error('知识点加载失败，请稍后重试')
+  }
+}
+
+async function saveKnowledge() {
+  if (!kpForm.primaryKpId) {
+    ElMessage.warning('请选择主知识点')
+    return
+  }
+  savingKp.value = true
+  try {
+    await api.put(`/questions/${question.value.id}/knowledge`, {
+      primaryKpId: kpForm.primaryKpId,
+      secondaryKpIds: kpForm.secondaryKpIds
+    })
+    question.value = await api.get(`/questions/${question.value.id}`)
+    kpDialogVisible.value = false
+    ElMessage.success('知识点已更新')
+  } finally {
+    savingKp.value = false
   }
 }
 
