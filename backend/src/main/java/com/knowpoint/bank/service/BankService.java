@@ -114,6 +114,21 @@ public class BankService {
         bankMapper.deleteById(id);
     }
 
+    public QuestionBank requireManage(Long bankId, Long userId) {
+        QuestionBank bank = bankMapper.selectById(bankId);
+        if (bank == null) {
+            throw BizException.notFound("题库");
+        }
+        boolean admin = "ADMIN".equals(UserContext.role());
+        if ("PUBLIC".equals(bank.getVisibility()) && !admin) {
+            throw BizException.forbidden("公共题库只能由管理员维护");
+        }
+        if (!admin && !userId.equals(bank.getOwnerId())) {
+            throw BizException.forbidden("无权维护该题库");
+        }
+        return bank;
+    }
+
     public QuestionBank requireOwned(Long id) {
         QuestionBank bank = bankMapper.selectById(id);
         if (bank == null) {

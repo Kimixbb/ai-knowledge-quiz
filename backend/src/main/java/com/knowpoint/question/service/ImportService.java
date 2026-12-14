@@ -3,6 +3,7 @@ package com.knowpoint.question.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.knowpoint.bank.entity.QuestionBank;
 import com.knowpoint.bank.mapper.QuestionBankMapper;
+import com.knowpoint.bank.service.BankService;
 import com.knowpoint.common.exception.BizException;
 import com.knowpoint.knowledge.entity.QuestionAnalysis;
 import com.knowpoint.knowledge.mapper.QuestionAnalysisMapper;
@@ -22,6 +23,9 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.BufferedReader;
@@ -53,16 +57,15 @@ public class ImportService {
     private final QuestionBankMapper bankMapper;
     private final ImportTaskMapper taskMapper;
     private final KnowledgeService knowledgeService;
+    private final BankService bankService;
+    private final PlatformTransactionManager transactionManager;
 
     public record ImportResult(Long taskId, int total, int success, int fail, int duplicate,
                                int aiClassified, int aiFailed, List<String> errors) {
     }
 
     public ImportResult importFile(MultipartFile file, Long bankId, Long userId) {
-        QuestionBank bank = bankMapper.selectById(bankId);
-        if (bank == null) {
-            throw BizException.notFound("题库");
-        }
+        QuestionBank bank = bankService.requireManage(bankId, userId);
         String filename = file.getOriginalFilename() == null ? "unknown" : file.getOriginalFilename();
         String lower = filename.toLowerCase(Locale.ROOT);
         List<Map<String, String>> rows;
@@ -140,49 +143,17 @@ public class ImportService {
             }
 
             try {
-                Question q = new Question();
-                q.setBankId(bankId);
-                q.setContent(content);
-                q.setQuestionType("SINGLE_CHOICE");
-                q.setStandardAnswer(answer);
-                q.setDifficulty(parseInt(value(row, "difficulty"), 3));
-                q.setSource(value(row, "source").isBlank() ? filename : value(row, "source"));
-                q.setCreatorId(userId);
-                q.setStatus(1);
-                q.setCreatedAt(LocalDateTime.now());
-                q.setUpdatedAt(LocalDateTime.now());
-                q.setDeleted(0);
-                questionMapper.insert(q);
-
-                int order = 0;
-                for (Map.Entry<String, String> e : options.entrySet()) {
-                    QuestionOption o = new QuestionOption();
-                    o.setQuestionId(q.getId());
-                    o.setOptionKey(e.getKey());
-                    o.setOptionContent(e.getValue());
-                    o.setSortOrder(order++);
-                    optionMapper.insert(o);
+                Long questionId = newRowTransaction().execute(status ->
+                        insertQuestion(row, bankId, userId, filename, content, answer, options));
+                if (questionId == null) {
+                    throw new IllegalStateException("题目导入事务未返回题目 ID");
                 }
-
-                String explanation = value(row, "explanation");
-                if (!explanation.isBlank()) {
-                    QuestionAnalysis analysis = new QuestionAnalysis();
-                    analysis.setQuestionId(q.getId());
-                    analysis.setCorrectExplanation(explanation);
-                    analysis.setOptionAnalysis("{}");
-                    analysis.setMemoryTips(value(row, "tips"));
-                    analysis.setModelName("import");
-                    analysis.setVersion(1);
-                    analysis.setCreatedAt(LocalDateTime.now());
-                    analysisMapper.insert(analysis);
-                }
-
                 try {
-                    knowledgeService.classify(q.getId(), userId);
+                    knowledgeService.classify(questionId, userId);
                     aiClassified++;
                 } catch (Exception ex) {
                     aiFailed++;
-                    log.warn("AI 归类失败 questionId={}: {}", q.getId(), ex.getMessage());
+                    log.warn("AI 归类失败 questionId={}: {}", questionId, ex.getMessage());
                 }
                 success++;
             } catch (Exception e) {
@@ -206,6 +177,53 @@ public class ImportService {
         bankMapper.updateById(bank);
 
         return new ImportResult(task.getId(), rows.size(), success, fail, duplicate, aiClassified, aiFailed, errors);
+    }
+
+    private TransactionTemplate newRowTransaction() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
+    }
+
+    private Long insertQuestion(Map<String, String> row, Long bankId, Long userId, String filename,
+                                String content, String answer, Map<String, String> options) {
+        Question q = new Question();
+        q.setBankId(bankId);
+        q.setContent(content);
+        q.setQuestionType("SINGLE_CHOICE");
+        q.setStandardAnswer(answer);
+        q.setDifficulty(parseInt(value(row, "difficulty"), 3));
+        q.setSource(value(row, "source").isBlank() ? filename : value(row, "source"));
+        q.setCreatorId(userId);
+        q.setStatus(1);
+        q.setCreatedAt(LocalDateTime.now());
+        q.setUpdatedAt(LocalDateTime.now());
+        q.setDeleted(0);
+        questionMapper.insert(q);
+
+        int order = 0;
+        for (Map.Entry<String, String> entry : options.entrySet()) {
+            QuestionOption option = new QuestionOption();
+            option.setQuestionId(q.getId());
+            option.setOptionKey(entry.getKey());
+            option.setOptionContent(entry.getValue());
+            option.setSortOrder(order++);
+            optionMapper.insert(option);
+        }
+
+        String explanation = value(row, "explanation");
+        if (!explanation.isBlank()) {
+            QuestionAnalysis analysis = new QuestionAnalysis();
+            analysis.setQuestionId(q.getId());
+            analysis.setCorrectExplanation(explanation);
+            analysis.setOptionAnalysis("{}");
+            analysis.setMemoryTips(value(row, "tips"));
+            analysis.setModelName("import");
+            analysis.setVersion(1);
+            analysis.setCreatedAt(LocalDateTime.now());
+            analysisMapper.insert(analysis);
+        }
+        return q.getId();
     }
 
     private List<Map<String, String>> readExcel(MultipartFile file) throws Exception {

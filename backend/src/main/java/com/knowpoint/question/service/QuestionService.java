@@ -102,17 +102,7 @@ public class QuestionService {
 
     @Transactional
     public QuestionVO create(QuestionCreateReq req, Long userId) {
-        QuestionBank bank = bankMapper.selectById(req.bankId());
-        if (bank == null) {
-            throw BizException.notFound("题库");
-        }
-        boolean admin = "ADMIN".equals(UserContext.role());
-        if ("PUBLIC".equals(bank.getVisibility()) && !admin) {
-            throw BizException.forbidden("公共题库只能由管理员维护");
-        }
-        if (!admin && !userId.equals(bank.getOwnerId())) {
-            throw BizException.forbidden("无权向该题库添加题目");
-        }
+        bankService.requireManage(req.bankId(), userId);
         String answer = req.answer().trim().toUpperCase();
         boolean keyExists = req.options().stream().anyMatch(o -> o.key().equalsIgnoreCase(answer));
         if (!keyExists) {
