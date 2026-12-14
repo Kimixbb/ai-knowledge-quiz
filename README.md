@@ -151,6 +151,14 @@ java -jar target/knowpoint-backend-1.0.0.jar \
   --KNOWPOINT_SQL_INIT=always    # 首次自动建表
 ```
 
+已有 `answer_record` 数据的 MySQL 数据库升级前，先备份并执行幂等迁移；脚本会保留每个会话题目的首次作答并添加唯一索引：
+
+```bash
+mysql -u root -p knowpoint_ai < docs/sql/migration-20261209-answer-record-idempotency.sql
+```
+
+练习提交与历史记录均按“每个会话题目保留首次作答”统计；重复提交不会生成新的流水。
+
 ## 8. 核心设计
 
 **掌握度模型**

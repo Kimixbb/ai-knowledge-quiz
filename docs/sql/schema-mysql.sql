@@ -163,9 +163,10 @@ CREATE TABLE IF NOT EXISTS `answer_record` (
     `practice_mode`    VARCHAR(30),
     `answered_at`      DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_answer_session_question` (`session_id`, `question_id`),
     KEY `idx_answer_user` (`user_id`, `answered_at`),
     KEY `idx_answer_question` (`question_id`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='每次作答新增一条，不覆盖历史';
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT ='每个会话题目保留首次作答';
 
 -- 11. 用户知识点掌握 ------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `user_knowledge` (
