@@ -66,11 +66,30 @@ public class BankService {
         if (bank == null) {
             throw BizException.notFound("题库");
         }
-        if ("PRIVATE".equals(bank.getVisibility()) && !userId.equals(bank.getOwnerId())
-                && !"ADMIN".equals(UserContext.role())) {
+        if (!canRead(bank, userId)) {
             throw BizException.forbidden("无权访问该私人题库");
         }
         return bank;
+    }
+
+    /**
+     * 不抛异常的可见性判断，供列表/统计过滤使用。
+     */
+    public boolean canRead(Long bankId, Long userId) {
+        return canRead(bankMapper.selectById(bankId), userId);
+    }
+
+    private boolean canRead(QuestionBank bank, Long userId) {
+        if (bank == null) {
+            return false;
+        }
+        if ("PUBLIC".equalsIgnoreCase(bank.getVisibility())) {
+            return true;
+        }
+        if (userId == null) {
+            return false;
+        }
+        return userId.equals(bank.getOwnerId()) || "ADMIN".equals(UserContext.role());
     }
 
     @Transactional
