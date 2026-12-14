@@ -105,7 +105,7 @@ public class ExamService {
         sessions.put(examId, session);
 
         List<QuestionVO> questions = ids.stream()
-                .map(id -> questionService.detail(id, false, null))
+                .map(id -> questionService.detail(id, false, userId))
                 .toList();
         return new StartVO(examId, ids.size(), limitMinutes, session.startedAt(), questions);
     }

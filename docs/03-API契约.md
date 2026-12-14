@@ -44,7 +44,7 @@ POST /auth/login
 | POST | `/banks/{id}/import` | 导入 xlsx/xls/csv，`multipart/form-data`，字段名 `file` |
 | GET | `/banks/{id}/coverage` | 知识点覆盖统计 |
 | GET | `/subjects` / POST `/subjects` | 学科列表 / 新建 |
-| GET | `/questions/{id}` | 题目详情（含解析） |
+| GET | `/questions/{id}` | 题目详情；有题库访问权限即可预览答案和解析 |
 | POST | `/questions` | 新建题目 |
 | PUT | `/questions/{id}` | 修改题目 |
 | DELETE | `/questions/{id}` | 删除题目 |
@@ -128,7 +128,7 @@ POST /practice/answers
 |---|---|---|
 | POST | `/ai/questions/{id}/explain` | 生成/重新生成解析 |
 | POST | `/ai/questions/{id}/similar` | 生成同知识点变式题（返回 JSON 字符串，需人工校验） |
-| POST | `/ai/chat` | 追问，body `{sessionId?, questionId?, message}` |
+| POST | `/ai/chat` | 追问，body `{sessionId?, questionId?, message, practiceSessionId?}`；练习中传当前练习会话 |
 | GET | `/ai/chat/sessions` | 我的会话列表 |
 | GET | `/ai/chat/sessions/{id}/messages` | 会话消息 |
 

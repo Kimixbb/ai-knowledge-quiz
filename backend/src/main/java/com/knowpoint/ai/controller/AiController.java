@@ -28,7 +28,7 @@ public class AiController {
     private final QuestionService questionService;
     private final AiService aiService;
 
-    public record ChatReq(Long sessionId, Long questionId, @NotBlank String message) {
+    public record ChatReq(Long sessionId, Long questionId, @NotBlank String message, String practiceSessionId) {
     }
 
     @PostMapping("/questions/{id}/explain")
@@ -38,7 +38,9 @@ public class AiController {
 
     @PostMapping("/questions/{id}/similar")
     public Result<String> similar(@PathVariable Long id) {
-        QuestionVO vo = questionService.detail(id, true, UserContext.requireId());
+        Long userId = UserContext.requireId();
+        questionService.requireAnalysisAccess(id, userId);
+        QuestionVO vo = questionService.detail(id, true, userId);
         List<AiService.Option> options = vo.getOptions().stream()
                 .map(o -> new AiService.Option(o.key(), o.content())).toList();
         return Result.ok(aiService.similar(new AiService.ExplainInput(
@@ -48,7 +50,7 @@ public class AiController {
     @PostMapping("/chat")
     public Result<Map<String, Object>> chat(@Valid @RequestBody ChatReq req) {
         return Result.ok(chatService.send(UserContext.requireId(), req.sessionId(),
-                req.questionId(), req.message()));
+                req.questionId(), req.message(), req.practiceSessionId()));
     }
 
     @GetMapping("/chat/sessions")

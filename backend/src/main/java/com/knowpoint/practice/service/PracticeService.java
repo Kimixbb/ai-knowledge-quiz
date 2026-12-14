@@ -2,6 +2,7 @@ package com.knowpoint.practice.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.knowpoint.analysis.service.MasteryService;
+import com.knowpoint.bank.service.BankService;
 import com.knowpoint.common.exception.BizException;
 import com.knowpoint.common.security.UserContext;
 import com.knowpoint.knowledge.entity.QuestionKnowledge;
@@ -41,6 +42,7 @@ public class PracticeService {
     private final FavoriteQuestionMapper favoriteMapper;
     private final QuestionKnowledgeMapper qkMapper;
     private final QuestionService questionService;
+    private final BankService bankService;
     private final MasteryService masteryService;
     private final RecommendService recommendService;
     private final PracticeSessionStore sessionStore;
@@ -73,18 +75,18 @@ public class PracticeService {
         String m = mode == null ? "SEQUENTIAL" : mode.toUpperCase();
         int limit = size == null ? 20 : Math.max(1, Math.min(size, 100));
         List<Long> ids = switch (m) {
-            case "SEQUENTIAL" -> bankQuestions(bankId);
+            case "SEQUENTIAL" -> bankQuestions(bankId, userId);
             case "RANDOM" -> {
-                List<Long> all = new ArrayList<>(bankQuestions(bankId));
+                List<Long> all = new ArrayList<>(bankQuestions(bankId, userId));
                 Collections.shuffle(all);
                 yield all;
             }
-            case "KNOWLEDGE" -> knowledgeQuestions(knowledgeId);
-            case "SINGLE" -> singleQuestion(questionId);
+            case "KNOWLEDGE" -> knowledgeQuestions(knowledgeId, userId);
+            case "SINGLE" -> singleQuestion(questionId, userId);
             case "WRONG" -> wrongQuestions(userId);
             case "SMART" -> recommendService.generate(userId, limit).stream()
                     .map(RecommendService.RecVO::questionId).toList();
-            default -> bankQuestions(bankId);
+            default -> bankQuestions(bankId, userId);
         };
         ids = ids.stream().limit(limit).toList();
         if (ids.isEmpty()) {
@@ -95,10 +97,11 @@ public class PracticeService {
         return new SessionVO(state.getId(), m, ids.size(), first);
     }
 
-    private List<Long> bankQuestions(Long bankId) {
+    private List<Long> bankQuestions(Long bankId, Long userId) {
         if (bankId == null) {
             throw new BizException("顺序/随机练习需要指定题库");
         }
+        bankService.requireReadable(bankId, userId);
         return questionMapper.selectList(new LambdaQueryWrapper<Question>()
                         .eq(Question::getBankId, bankId)
                         .eq(Question::getStatus, 1)
@@ -106,20 +109,22 @@ public class PracticeService {
                 .stream().map(Question::getId).toList();
     }
 
-    private List<Long> knowledgeQuestions(Long knowledgeId) {
+    private List<Long> knowledgeQuestions(Long knowledgeId, Long userId) {
         if (knowledgeId == null) {
             throw new BizException("专项练习需要指定知识点");
         }
         return qkMapper.selectList(new LambdaQueryWrapper<QuestionKnowledge>()
                         .eq(QuestionKnowledge::getKnowledgeId, knowledgeId)).stream()
-                .map(QuestionKnowledge::getQuestionId).distinct().toList();
+                .map(QuestionKnowledge::getQuestionId).distinct()
+                .filter(questionId -> canReadQuestion(questionId, userId))
+                .toList();
     }
 
     /**
      * 单题练习：从错题本/收藏点进来，直接练这一道。
      * 答完即结束，便于「错题重做」场景。
      */
-    private List<Long> singleQuestion(Long questionId) {
+    private List<Long> singleQuestion(Long questionId, Long userId) {
         if (questionId == null) {
             throw new BizException("单题练习需要指定题目");
         }
@@ -127,6 +132,7 @@ public class PracticeService {
         if (q == null || (q.getStatus() != null && q.getStatus() == 0)) {
             throw new BizException("题目不存在或已下线");
         }
+        bankService.requireReadable(q.getBankId(), userId);
         return List.of(questionId);
     }
 
@@ -135,7 +141,22 @@ public class PracticeService {
                         .eq(WrongQuestion::getUserId, userId)
                         .eq(WrongQuestion::getIsMastered, 0)
                         .orderByDesc(WrongQuestion::getLastWrongAt))
-                .stream().map(WrongQuestion::getQuestionId).toList();
+                .stream().map(WrongQuestion::getQuestionId)
+                .filter(questionId -> canReadQuestion(questionId, userId))
+                .toList();
+    }
+
+    private boolean canReadQuestion(Long questionId, Long userId) {
+        Question question = questionMapper.selectById(questionId);
+        if (question == null || (question.getStatus() != null && question.getStatus() == 0)) {
+            return false;
+        }
+        try {
+            bankService.requireReadable(question.getBankId(), userId);
+            return true;
+        } catch (BizException error) {
+            return false;
+        }
     }
 
     public QuestionVO next(String sessionId, int index, Long userId) {
