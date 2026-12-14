@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
@@ -36,3 +36,38 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - name: Sync packaged frontend assets
+        run: |
+          rm -rf backend/src/main/resources/static
+          mkdir -p backend/src/main/resources/static
+          cp -r frontend/dist/. backend/src/main/resources/static/
+      - name: Set up JDK for package verification
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Package backend with synced frontend assets
+        run: mvn -B -ntp -f backend/pom.xml -DskipTests package
+      - name: Verify packaged frontend assets in JAR
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import re
+
+          jar_path = Path('backend/target/knowpoint-backend-1.0.0.jar')
+          assert jar_path.is_file(), f'Missing JAR: {jar_path}'
+          with ZipFile(jar_path) as jar:
+              index_name = 'BOOT-INF/classes/static/index.html'
+              html = jar.read(index_name).decode('utf-8')
+              refs = [ref for ref in re.findall(r'(?:src|href)="([^"]+)"', html)
+                      if ref.startswith('./assets/')]
+              assert refs, 'No packaged asset references found in index.html'
+              names = set(jar.namelist())
+              for ref in refs:
+                  asset = 'BOOT-INF/classes/static/' + str(PurePosixPath(ref[2:]))
+                  assert asset in names, f'Missing packaged asset: {asset}'
+                  assert jar.getinfo(asset).file_size > 0, f'Empty packaged asset: {asset}'
+              print(f'Verified {len(refs)} asset references in {jar_path.name}')
+          PY
