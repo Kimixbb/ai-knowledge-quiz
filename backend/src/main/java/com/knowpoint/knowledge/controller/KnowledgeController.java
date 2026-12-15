@@ -38,6 +38,9 @@ public class KnowledgeController {
     public record AnalyzeReq(@NotNull Long questionId) {
     }
 
+    public record AssignKnowledgeReq(@NotNull Long primaryKpId, List<Long> secondaryKpIds) {
+    }
+
     public record KpReq(@NotBlank String name, Long subjectId, Long parentId, String description, Integer weight) {
     }
 
@@ -74,6 +77,13 @@ public class KnowledgeController {
     @PostMapping("/knowledge/analyze")
     public Result<KnowledgeService.ClassifyVO> analyze(@Valid @RequestBody AnalyzeReq req) {
         return Result.ok(knowledgeService.classify(req.questionId(), UserContext.requireId()));
+    }
+
+    @PutMapping("/questions/{id}/knowledge")
+    public Result<KnowledgeService.ClassifyVO> assignKnowledge(@PathVariable Long id,
+                                                               @Valid @RequestBody AssignKnowledgeReq req) {
+        return Result.ok(knowledgeService.assignKnowledge(id, req.primaryKpId(),
+                req.secondaryKpIds(), UserContext.requireId()));
     }
 
     @PostMapping("/knowledge")
