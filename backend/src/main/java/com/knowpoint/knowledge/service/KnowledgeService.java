@@ -201,6 +201,72 @@ public class KnowledgeService {
                 result.confidence(), result.reason());
     }
 
+    /**
+     * 人工校正题目所属知识点：仅题库 owner/admin 可操作。
+     */
+    @Transactional
+    public ClassifyVO assignKnowledge(Long questionId, Long primaryKpId, List<Long> secondaryKpIds, Long userId) {
+        Question q = questionMapper.selectById(questionId);
+        if (q == null) {
+            throw BizException.notFound("题目");
+        }
+        QuestionBank bank = bankService.requireOwned(q.getBankId());
+
+        KnowledgePoint primary = kpMapper.selectById(primaryKpId);
+        if (primary == null || primary.getStatus() == null || primary.getStatus() != 1) {
+            throw BizException.notFound("主知识点");
+        }
+        if (bank.getSubjectId() != null && primary.getSubjectId() != null
+                && !bank.getSubjectId().equals(primary.getSubjectId())) {
+            throw new BizException("主知识点不属于该题库学科");
+        }
+
+        List<KnowledgePoint> secondary = new ArrayList<>();
+        if (secondaryKpIds != null) {
+            for (Long id : secondaryKpIds) {
+                if (id == null || id.equals(primaryKpId)) {
+                    continue;
+                }
+                if (secondary.stream().anyMatch(kp -> kp.getId().equals(id))) {
+                    continue;
+                }
+                KnowledgePoint kp = kpMapper.selectById(id);
+                if (kp == null || kp.getStatus() == null || kp.getStatus() != 1) {
+                    throw BizException.notFound("次知识点");
+                }
+                if (bank.getSubjectId() != null && kp.getSubjectId() != null
+                        && !bank.getSubjectId().equals(kp.getSubjectId())) {
+                    throw new BizException("次知识点不属于该题库学科");
+                }
+                secondary.add(kp);
+            }
+        }
+
+        qkMapper.delete(new LambdaQueryWrapper<QuestionKnowledge>()
+                .eq(QuestionKnowledge::getQuestionId, questionId));
+
+        QuestionKnowledge primaryLink = new QuestionKnowledge();
+        primaryLink.setQuestionId(questionId);
+        primaryLink.setKnowledgeId(primary.getId());
+        primaryLink.setConfidence(BigDecimal.ONE);
+        primaryLink.setIsPrimary(1);
+        qkMapper.insert(primaryLink);
+
+        List<String> secondaryNames = new ArrayList<>();
+        for (KnowledgePoint kp : secondary) {
+            QuestionKnowledge link = new QuestionKnowledge();
+            link.setQuestionId(questionId);
+            link.setKnowledgeId(kp.getId());
+            link.setConfidence(BigDecimal.ONE);
+            link.setIsPrimary(0);
+            qkMapper.insert(link);
+            secondaryNames.add(kp.getName());
+        }
+
+        return new ClassifyVO(questionId, primary.getId(), primary.getName(), secondaryNames,
+                1.0, "人工校正");
+    }
+
     private KnowledgePoint resolveKp(String name, Long subjectId, List<KnowledgePoint> candidates) {
         if (name == null || name.isBlank()) {
             throw new BizException("AI 未返回有效知识点");
